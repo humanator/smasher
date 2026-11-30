@@ -206,6 +206,48 @@ test('every dashboard action can be reached with Tab and shows a focus ring', as
   expect(withoutRing).toEqual([]);
 });
 
+// Backlog #44: beside the sidebar, the delete column once squeezed the Workflow column to
+// nothing at 800px, so the name showed as one letter under the full run id.
+for (const width of [800, 1024]) {
+  test(`keeps a run's workflow name readable in a ${width}px window`, async ({ page, baseURL }) => {
+    const base = baseURL || 'http://127.0.0.1:5173';
+    const name = 'NarrowWidthCheck';
+    await page.setViewportSize({ width, height: 700 });
+
+    // Start → Exit finishes at once, so the run is deletable afterwards and spends nothing.
+    const launched = await page.request.post(`${base}/api/runs`, {
+      data: { dot_source: `digraph ${name} { Start [shape=Mdiamond]; Exit [shape=Msquare]; Start -> Exit; }`, variables: {} },
+    });
+    const runId = (await launched.json()).run_id as string;
+    try {
+      await expect
+        .poll(async () => (await (await page.request.get(`${base}/api/runs/${runId}`)).json()).status, POLL)
+        .toBe('Completed');
+      await page.goto('/runs');
+      const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: runId }) });
+      const title = row.getByText(name, { exact: true });
+      await expect(title).toBeVisible(POLL);
+
+      // Shown in full, not cut to an ellipsis.
+      const cut = await title.evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(cut, 'the workflow name is truncated').toBeLessThanOrEqual(0);
+
+      // Nothing drawn over it: neither the run id nor the start time.
+      const box = (await title.boundingBox())!;
+      // Cells: select, status, workflow, started, duration, delete.
+      const others = [row.getByRole('link', { name: runId }), row.getByRole('cell').nth(3)];
+      for (const other of others) {
+        const b = await other.boundingBox();
+        if (!b || b.width === 0) continue;
+        const overlaps = box.x < b.x + b.width && b.x < box.x + box.width && box.y < b.y + b.height && b.y < box.y + box.height;
+        expect(overlaps, `the workflow name overlaps ${await other.textContent()}`).toBe(false);
+      }
+    } finally {
+      await page.request.post(`${base}/api/runs/delete`, { data: { run_ids: [runId] } });
+    }
+  });
+}
+
 test.describe('at phone width', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
