@@ -82,20 +82,18 @@
   }
 
   // Narrow rows stack (status and workflow, then start and duration); wide ones are one
-  // line per run under the column headers. The dashboard switches at the viewport's md.
-  // The workflow page's history sits beside the step list and the sidebar, so it switches
-  // on its own width instead: the fixed columns take about 460px, and the failure reason
-  // needs room beside them.
+  // line per run under the column headers. Both variants switch on the table's own width,
+  // since the sidebar and the page around it decide how much room it gets: the fixed
+  // columns take about 460px (550px with the delete columns), and the workflow name or
+  // failure reason needs room beside them.
   const GRID = $derived(
     columns === 'workflow'
       ? '@2xl:grid @2xl:grid-cols-[110px_minmax(0,1fr)_180px_110px] @2xl:items-center @2xl:gap-3 px-3'
       : ondelete
-        ? 'md:grid md:grid-cols-[20px_130px_minmax(0,1fr)_170px_120px_28px] md:items-center md:gap-3 px-3'
-        : 'md:grid md:grid-cols-[130px_minmax(0,1fr)_170px_120px] md:items-center md:gap-3 px-3'
+        ? '@2xl:grid @2xl:grid-cols-[20px_130px_minmax(0,1fr)_170px_120px_28px] @2xl:items-center @2xl:gap-3 px-3'
+        : '@2xl:grid @2xl:grid-cols-[130px_minmax(0,1fr)_170px_120px] @2xl:items-center @2xl:gap-3 px-3'
   );
   const ROW = $derived(`${GRID} flex flex-wrap items-center gap-x-3 gap-y-0.5`);
-  const SPACER = $derived(columns === 'workflow' ? '@2xl:hidden' : 'md:hidden');
-  const ROW_PAD = $derived(columns === 'workflow' ? '@2xl:py-1' : 'md:py-1');
 
   function failureReason(run: RunSummary): string | null {
     return run.status === 'Failed' ? summariseRunError(run.error, labels) : null;
@@ -148,7 +146,7 @@
     {#each runs as run, i (run.id)}
       <div
         role="row"
-        class="{ROW} relative min-h-[34px] py-1.5 {ROW_PAD} hover:bg-accent/60 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset {i % 2 === 1 ? 'bg-muted' : 'bg-card'}"
+        class="{ROW} relative min-h-[34px] py-1.5 @2xl:py-1 hover:bg-accent/60 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset {i % 2 === 1 ? 'bg-muted' : 'bg-card'}"
       >
         {#if ondelete}
           <!-- Raised above the row link's stretched ::after so a click selects instead of navigating. -->
@@ -173,7 +171,7 @@
               </span>
             {/if}
           </span>
-          <span class="basis-full {SPACER}" aria-hidden="true"></span>
+          <span class="basis-full @2xl:hidden" aria-hidden="true"></span>
           <span role="cell" class="min-w-0 truncate">
             <!-- The run id is the link; its ::after stretches over the whole row. -->
             <a
@@ -187,19 +185,20 @@
           <span role="cell" class="text-xs text-muted-foreground tabular-nums">{duration(run)}</span>
         {:else}
           <span role="cell" class="flex min-w-0 flex-1 items-baseline gap-2">
-            <span class="truncate text-body font-medium text-foreground">{runTitle(run, workflows)}</span>
-            <!-- The run id is the link; its ::after stretches over the whole row. -->
+            <span class="max-w-full shrink-0 truncate text-body font-medium text-foreground">{runTitle(run, workflows)}</span>
+            <!-- The run id is the link; its ::after stretches over the whole row. When space
+                 is short it gives way first, down to nothing, so the name stays readable. -->
             <a
               href="/runs/{run.id}"
-              class="shrink-0 font-mono text-caption text-muted-foreground outline-none after:absolute after:inset-0 after:content-['']"
+              class="min-w-0 truncate font-mono text-caption text-muted-foreground outline-none after:absolute after:inset-0 after:content-['']"
               >{run.id}</a
             >
           </span>
-          <span class="basis-full {SPACER}" aria-hidden="true"></span>
+          <span class="basis-full @2xl:hidden" aria-hidden="true"></span>
           <span role="cell" class="text-xs text-foreground/80">{formatWhen(run.started_at, current, timeZone)}</span>
           <span role="cell" class="text-xs text-muted-foreground tabular-nums">{duration(run)}</span>
           {#if ondelete}
-            <span role="cell" class="relative z-10 ml-auto md:ml-0">
+            <span role="cell" class="relative z-10 ml-auto @2xl:ml-0">
               <Button
                 variant="ghost"
                 size="icon-sm"

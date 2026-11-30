@@ -8,11 +8,6 @@ items. For running the frontend tests, see "Frontend Tests and CI" in
 
 ## P2: Robustness
 
-44. **Keep workflow names readable in the run list.** With the delete column
-    added, an 800px-wide window squeezes the Workflow column until the names
-    are cut to one letter ("D…", "H…") beside the full run id. Shorten or drop
-    the run id at narrow widths so the name wins.
-
 45. **Fix the flaky RunPage Activity test.** "shows the run's events on
     Activity, from the one stream the page follows"
     (`frontend/tests/components/run/RunPage.test.ts`) sometimes can't find the
