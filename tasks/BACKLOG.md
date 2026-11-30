@@ -8,12 +8,12 @@ items. For running the frontend tests, see "Frontend Tests and CI" in
 
 ## P2: Robustness
 
-45. **Fix the flaky RunPage Activity test.** "shows the run's events on
-    Activity, from the one stream the page follows"
-    (`frontend/tests/components/run/RunPage.test.ts`) sometimes can't find the
-    "Take a nap" line: 2 failures in 6 runs on 2026-11-17, with nothing in the
-    Activity log or its event stream changed. Find why the step's event can
-    miss the wait (a late stream subscribe?) rather than adding a retry.
+46. **Fix three E2E specs that fail on main.** As of 2026-12-01, against the
+    fake-claude backend: `run-summary.spec.ts` "the run list shows 'Unnamed
+    workflow'…" still opens `/` (runs moved to `/runs` in the home split) and
+    reads the Workflow cell as `nth(1)` (the select column makes it `nth(2)`);
+    `run-page.spec.ts` "a run goes from running to needs you to completed" and
+    "at phone width › never scrolls sideways…" fail too, cause not yet looked at.
 
 ## P3: Design-factory features (wait until a real pipeline needs them)
 

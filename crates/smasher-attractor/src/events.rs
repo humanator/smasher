@@ -278,29 +278,65 @@ impl PipelineEvent {
 ///
 /// Consumers call [`subscribe`](PipelineEventEmitter::subscribe) to get a receiver,
 /// then await events as the pipeline progresses. Events emitted before any subscriber
-/// exists are silently dropped.
+/// exists are silently dropped, unless the emitter keeps a history (see
+/// [`with_history`](PipelineEventEmitter::with_history)).
 #[derive(Debug)]
 pub struct PipelineEventEmitter {
     sender: broadcast::Sender<PipelineEvent>,
+    history: Option<PipelineEventLog>,
+    /// Held while an event is recorded and sent, and while a subscriber takes the
+    /// history and subscribes, so each event lands in exactly one of the two.
+    gate: Mutex<()>,
 }
 
 impl PipelineEventEmitter {
     /// Create an emitter with the given channel capacity.
     pub fn new(capacity: usize) -> Self {
         let (sender, _) = broadcast::channel(capacity);
-        Self { sender }
+        Self {
+            sender,
+            history: None,
+            gate: Mutex::new(()),
+        }
     }
 
-    /// Send an event to all active subscribers.
+    /// Create an emitter that also appends every event to `history` as it sends it,
+    /// so late subscribers can catch up with [`subscribe_with_history`](Self::subscribe_with_history).
+    pub fn with_history(capacity: usize, history: PipelineEventLog) -> Self {
+        Self {
+            history: Some(history),
+            ..Self::new(capacity)
+        }
+    }
+
+    /// Send an event to all active subscribers, recording it first if the emitter keeps a history.
     ///
-    /// If no subscribers exist the event is silently dropped.
+    /// If no subscribers exist the event is not delivered live.
     pub fn emit(&self, event: PipelineEvent) {
+        let _gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(history) = &self.history {
+            history.push(event.clone());
+        }
         let _ = self.sender.send(event);
     }
 
     /// Create a new subscription that will receive future events.
     pub fn subscribe(&self) -> broadcast::Receiver<PipelineEvent> {
         self.sender.subscribe()
+    }
+
+    /// The events emitted so far, plus a subscription to every later one: no event is
+    /// missing from both or present in both. Without a history the past is empty.
+    pub fn subscribe_with_history(
+        &self,
+    ) -> (Vec<PipelineEvent>, broadcast::Receiver<PipelineEvent>) {
+        let _gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let past = self
+            .history
+            .as_ref()
+            .map(PipelineEventLog::events)
+            .unwrap_or_default();
+        (past, self.sender.subscribe())
     }
 
     /// Return the number of active subscribers.
@@ -318,7 +354,7 @@ impl Default for PipelineEventEmitter {
 /// Collects `PipelineEvent`s in memory for post-hoc analysis and testing.
 ///
 /// Thread-safe via `Arc<Mutex<Vec>>`, so it can be shared across async tasks.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct PipelineEventLog {
     events: Arc<Mutex<Vec<PipelineEvent>>>,
 }
@@ -2132,5 +2168,93 @@ mod tests {
         assert_eq!(log.len(), 3);
         let step1_events = log.events_for_node("step1");
         assert_eq!(step1_events.len(), 2);
+    }
+
+    // ---------------------------------------------------------------
+    // PipelineEventEmitter: history
+    // ---------------------------------------------------------------
+
+    fn numbered(i: usize) -> PipelineEvent {
+        PipelineEvent::NodeStarted {
+            node_id: i.to_string(),
+            node_type: "tool".into(),
+            timestamp: now(),
+        }
+    }
+
+    fn numbers(events: &[PipelineEvent]) -> Vec<usize> {
+        events
+            .iter()
+            .map(|e| e.node_id().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn with_history_keeps_events_emitted_before_anyone_subscribes() {
+        let log = PipelineEventLog::new();
+        let emitter = PipelineEventEmitter::with_history(16, log.clone());
+        emitter.emit(numbered(0));
+        emitter.emit(numbered(1));
+        assert_eq!(numbers(&log.events()), vec![0, 1]);
+    }
+
+    #[test]
+    fn subscribe_with_history_splits_past_and_future_events() {
+        let emitter = PipelineEventEmitter::with_history(16, PipelineEventLog::new());
+        emitter.emit(numbered(0));
+        let (history, mut rx) = emitter.subscribe_with_history();
+        emitter.emit(numbered(1));
+
+        assert_eq!(numbers(&history), vec![0]);
+        assert_eq!(numbers(&[rx.try_recv().unwrap()]), vec![1]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn subscribe_with_history_on_a_plain_emitter_has_no_history() {
+        let emitter = PipelineEventEmitter::new(16);
+        emitter.emit(numbered(0));
+        let (history, mut rx) = emitter.subscribe_with_history();
+        assert!(history.is_empty());
+        assert!(rx.try_recv().is_err());
+    }
+
+    // The property the run's SSE stream relies on: wherever a subscriber joins,
+    // history then live tail is every event exactly once, in order.
+    #[test]
+    fn subscribe_with_history_never_drops_or_repeats_an_event_under_concurrent_emits() {
+        const EVENTS: usize = 2_000;
+        let emitter = Arc::new(PipelineEventEmitter::with_history(
+            EVENTS,
+            PipelineEventLog::new(),
+        ));
+
+        let subscribers: Vec<_> = (0..8)
+            .map(|_| {
+                let emitter = Arc::clone(&emitter);
+                std::thread::spawn(move || {
+                    let mut joined = Vec::new();
+                    for _ in 0..50 {
+                        joined.push(emitter.subscribe_with_history());
+                        std::thread::yield_now();
+                    }
+                    joined
+                })
+            })
+            .collect();
+        for i in 0..EVENTS {
+            emitter.emit(numbered(i));
+        }
+
+        let all: Vec<usize> = (0..EVENTS).collect();
+        for handle in subscribers {
+            for (history, mut rx) in handle.join().unwrap() {
+                let mut seen = history;
+                while let Ok(event) = rx.try_recv() {
+                    seen.push(event);
+                }
+                assert_eq!(numbers(&seen), all);
+            }
+        }
     }
 }
