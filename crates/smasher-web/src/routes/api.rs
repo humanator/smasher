@@ -402,18 +402,11 @@ async fn events_stream(
         .get(&id)
         .ok_or_else(|| WebError::NotFound(format!("run {id}")))?;
 
-    // Subscribe to the broadcast FIRST to ensure no live events are missed.
-    // Then read the historical snapshot before switching to the live tail.
-    // This matches the documented pattern in smasher-attractor:
-    // "subscribe before emitting so the receiver sees events".
-    let mut rx = record.emitter.subscribe();
-    let history = record.event_log.events();
+    // The history so far and a subscription to everything after it, taken together
+    // under the emitter's lock: each event is in exactly one of the two.
+    let (history, mut rx) = record.emitter.subscribe_with_history();
 
     // Build a stream that yields historical events first, then continues with live events.
-    // We accept "at least once" delivery: an event may appear in both history and rx
-    // if it arrived after subscribe() but before events() read. This is fine — duplicates
-    // are cosmetic and easily absorbed by the frontend event-log store (Task 7).
-    // The frontend can dedupe by (kind, timestamp) if needed.
     let stream = async_stream::stream! {
         // Yield all historical events first
         for event in history {
@@ -1181,6 +1174,53 @@ mod tests {
         };
         state.runs.write().await.insert(id.into(), record);
         token
+    }
+
+    // Backlog #45: a step that started just before the page connected could be in neither the
+    // replayed history (not yet logged) nor the live tail (sent before subscribing), so the
+    // Activity tab never showed it. Uses the same emitter and history a launched run gets.
+    #[tokio::test]
+    async fn events_stream_includes_an_event_emitted_just_before_connecting() {
+        use smasher_attractor::events::PipelineEvent;
+        use smasher_attractor::state::Outcome;
+
+        let state = test_state();
+        let _token = insert_test_record(&state, "run-gap", RunStatus::Running).await;
+        let (emitter, event_log) = crate::run_launch::run_events();
+        {
+            let mut runs = state.runs.write().await;
+            let record = runs.get_mut("run-gap").unwrap();
+            record.emitter = Arc::clone(&emitter);
+            record.event_log = event_log;
+        }
+
+        emitter.emit(PipelineEvent::NodeStarted {
+            node_id: "nap".into(),
+            node_type: "tool".into(),
+            timestamp: Utc::now(),
+        });
+        let req = Request::builder()
+            .uri("/api/runs/run-gap/events")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router().with_state(state).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        emitter.emit(PipelineEvent::PipelineCompleted {
+            outcome: Outcome::success(),
+            total_nodes: 1,
+            duration_ms: 0,
+            timestamp: Utc::now(),
+        });
+
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("event: pipeline_completed"), "{body}");
+        assert!(
+            body.contains("event: node_started"),
+            "the step that started before connecting is missing:\n{body}"
+        );
     }
 
     async fn get_steps(app: Router, uri: &str) -> (StatusCode, serde_json::Value) {

@@ -107,6 +107,7 @@ pub async fn rehydrate_runs(data_dir: &str) -> HashMap<String, RunRecord> {
         };
 
         let event_log = replay_event_log(&manifest.directories.root);
+        let emitter = PipelineEventEmitter::with_history(256, event_log.clone());
         let run_id = manifest.run_id.clone();
         let record = RunRecord {
             id: run_id.clone(),
@@ -115,7 +116,7 @@ pub async fn rehydrate_runs(data_dir: &str) -> HashMap<String, RunRecord> {
             status,
             started_at: manifest.created_at,
             completed_at: manifest.completed_at,
-            emitter: Arc::new(PipelineEventEmitter::default()),
+            emitter: Arc::new(emitter),
             event_log: Arc::new(event_log),
             cancellation: CancellationToken::new(),
             interviewer: HttpInterviewer::new(),

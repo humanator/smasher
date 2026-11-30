@@ -54,6 +54,15 @@ fn claude_cli_backend(
     }
 }
 
+/// A live run's event emitter and the in-memory history its SSE stream replays.
+/// The emitter records each event as it sends it, so a stream that joins late
+/// gets every event once, from the history or live (see `events_stream`).
+pub(crate) fn run_events() -> (Arc<PipelineEventEmitter>, Arc<PipelineEventLog>) {
+    let event_log = PipelineEventLog::new();
+    let emitter = Arc::new(PipelineEventEmitter::with_history(256, event_log.clone()));
+    (emitter, Arc::new(event_log))
+}
+
 /// Information needed to resume a pipeline from a checkpoint.
 pub struct ResumeInfo {
     pub checkpoint: Checkpoint,
@@ -127,8 +136,7 @@ pub async fn launch_pipeline(
         .display()
         .to_string();
 
-    let emitter = Arc::new(PipelineEventEmitter::default());
-    let event_log = Arc::new(PipelineEventLog::new());
+    let (emitter, event_log) = run_events();
     let cancellation = CancellationToken::new();
     let interviewer = HttpInterviewer::new()
         .with_cancellation(cancellation.clone())
@@ -154,21 +162,6 @@ pub async fn launch_pipeline(
         run_working_dir: Some(run_working_dir.clone()),
         workflow_id: workflow_id.clone(),
     };
-
-    // Subscribe to events and drain into the in-memory log.
-    let mut log_rx = emitter.subscribe();
-    let log_clone = Arc::clone(&event_log);
-    tokio::spawn(async move {
-        loop {
-            match log_rx.recv().await {
-                Ok(event) => log_clone.push(event),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::warn!(missed = n, "event log subscriber lagged");
-                }
-            }
-        }
-    });
 
     // Subscribe to events and write JSONL log to disk. Once the engine
     // returns, `file_log_done` tells the writer to drain what's left and stop,

@@ -120,6 +120,8 @@ pub struct RunRecord {
     pub status: RunStatus,
     pub started_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// Records into `event_log` as it emits (`PipelineEventEmitter::with_history`); the
+    /// SSE stream replays the history through it, so the two must share one log.
     pub emitter: Arc<PipelineEventEmitter>,
     pub event_log: Arc<PipelineEventLog>,
     pub cancellation: CancellationToken,
