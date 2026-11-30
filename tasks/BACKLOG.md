@@ -6,15 +6,6 @@ Item numbers stay stable so cross-references keep working; gaps are finished
 items. For running the frontend tests, see "Frontend Tests and CI" in
 [`docs/quickstart.md`](../docs/quickstart.md).
 
-## P2: Robustness
-
-46. **Fix three E2E specs that fail on main.** As of 2026-12-01, against the
-    fake-claude backend: `run-summary.spec.ts` "the run list shows 'Unnamed
-    workflow'…" still opens `/` (runs moved to `/runs` in the home split) and
-    reads the Workflow cell as `nth(1)` (the select column makes it `nth(2)`);
-    `run-page.spec.ts` "a run goes from running to needs you to completed" and
-    "at phone width › never scrolls sideways…" fail too, cause not yet looked at.
-
 ## P3: Design-factory features (wait until a real pipeline needs them)
 
 10. **Support two gallery gates pending on one run at once.** Needs a mapping

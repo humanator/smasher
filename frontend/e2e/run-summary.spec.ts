@@ -43,11 +43,11 @@ test('the run list shows "Unnamed workflow" for a run with no graph name', async
     ({ run_id: runId } = await submitResponse.json());
     expect(runId).toBeTruthy();
 
-    await page.goto(`${base}/`);
+    await page.goto(`${base}/runs`);
 
     const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: runId! }) });
-    // The Workflow cell holds the title, then the run id.
-    await expect(row.getByRole('cell').nth(1)).toContainText('Unnamed workflow', { timeout: 10000 });
+    // Cells: select, status, then Workflow, which holds the title and the run id.
+    await expect(row.getByRole('cell').nth(2)).toContainText('Unnamed workflow', { timeout: 10000 });
   } finally {
     if (runId) await page.request.post(`${base}/api/runs/${runId}/cancel`);
   }
